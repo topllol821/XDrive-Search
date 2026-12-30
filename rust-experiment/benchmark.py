@@ -42,7 +42,10 @@ def fixture(root, n):
     (root / ".hidden" / "skip.pdf").write_text("excluded")
 
 def normalized_path(p):
-    # std::fs::canonicalize on Windows adds the extended path prefix.
+    # Normalize real paths too: Windows TEMP can use an 8.3 short component,
+    # whereas Rust canonicalize returns the long path with an extended prefix.
+    # Normalization is outside measured query timing.
+    p = os.path.realpath(p)
     if p.startswith("\\\\?\\UNC\\"):
         p = "\\\\" + p[8:]
     elif p.startswith("\\\\?\\"):
@@ -85,6 +88,7 @@ def main():
             for i in range(args.runs):
                 def py():
                     ps.append(timed_python_scan(indexer,root,phase=="unchanged"))
+                    assert indexer.stats()[0] == args.fixture_size+1, "Python index count mismatch"
                 def rust():
                     result=invoke(exe,"scan",work,*(["--full"] if phase=="full" else []))
                     assert result["stats"]["files"]==args.fixture_size+1, result
@@ -111,7 +115,11 @@ def main():
                 for _ in range(10):
                     t=time.perf_counter();pr=indexer.search(keyword,**kw);times.append(time.perf_counter()-t)
                 rr=invoke(exe,"search",work,keyword,*cli)
-                assert [norm_python(r) for r in pr]==[norm_rust(r) for r in rr["rows"]],(keyword,category,len(pr),len(rr["rows"]))
+                pn=[norm_python(r) for r in pr]; rn=[norm_rust(r) for r in rr["rows"]]
+                if pn != rn:
+                    from itertools import zip_longest
+                    first=next((i,a,b) for i,(a,b) in enumerate(zip_longest(pn,rn)) if a!=b)
+                    raise AssertionError((keyword,category,len(pn),len(rn),"same unordered set",set(pn)==set(rn),"first mismatch",first))
                 data.append({"query":keyword,"category":category,"filters":filters,"count":len(pr),"python_median_s":statistics.median(times),"rust_median_s":statistics.median(rr["seconds"]),"python_seconds":times,"rust_seconds":rr["seconds"]})
             return data
         query_before=compare_queries()
