@@ -1,0 +1,38 @@
+# Draft: copy to .github/workflows/rust-xdrive-experiment.yml on experiment branch only.
+name: XDrive Rust experiment
+on:
+  push:
+    branches: ['experiment/rust-xdrive']
+    paths: ['rust-experiment/**', '.github/workflows/rust-xdrive-experiment.yml']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Toolchains
+        run: |
+          rustc --version
+          cargo --version
+          python --version
+      - name: Resolve dependencies and compile
+        working-directory: rust-experiment
+        run: |
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked
+      - name: Install baseline dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compare on generated fixture
+        run: python rust-experiment/benchmark.py --exe rust-experiment/target/release/xdrive-search-rust.exe --baseline XDriveSearch.py --fixture-size 10000 --runs 3
